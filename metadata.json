@@ -1,0 +1,6 @@
+{
+  "name": "Adept Play",
+  "description": "Mobile-first esports tournament platform with secure match rooms, leaderboards, rewards, and demo points wallet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

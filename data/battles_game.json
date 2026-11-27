@@ -1,0 +1,99 @@
+{
+  "adminClaimHash": null,
+  "adminClaimSalt": null,
+  "users": [],
+  "tournaments": [],
+  "registrations": [],
+  "transactions": [],
+  "announcements": [
+    {
+      "id": "ann-1",
+      "category": "Running",
+      "title": "HACKERS & POV RULES UPDATE",
+      "message": "CLICK HERE TO READ RULES !! Every Player of Free Fire MAX must keep POV screen recording for 24 hours.",
+      "createdAt": "2026-11-27T05:59:59.713Z"
+    },
+    {
+      "id": "ann-2",
+      "category": "Notice",
+      "title": "Room Credentials Security",
+      "message": "Room ID & Password unlock 5–15 min before match time strictly for confirmed participants.",
+      "createdAt": "2026-11-27T05:59:59.713Z"
+    },
+    {
+      "id": "ann-3",
+      "category": "Rules",
+      "title": "Free Fire MAX Only Policy",
+      "message": "Sirf Free Fire MAX se khelna hai; emulator or unfair files result in instant ban.",
+      "createdAt": "2026-11-27T05:59:59.713Z"
+    }
+  ],
+  "notifications": [],
+  "tickets": [],
+  "referrals": [],
+  "leaderboardSeeds": [
+    {
+      "username": "VortexX99",
+      "gameUid": "1049281799",
+      "globalPoints": 4820,
+      "weeklyPoints": 940,
+      "monthlyPoints": 2380,
+      "totalMatches": 64,
+      "totalWins": 24
+    },
+    {
+      "username": "BlazeKira",
+      "gameUid": "2194837288",
+      "globalPoints": 4310,
+      "weeklyPoints": 870,
+      "monthlyPoints": 2110,
+      "totalMatches": 58,
+      "totalWins": 19
+    },
+    {
+      "username": "NovaStrike",
+      "gameUid": "4920184712",
+      "globalPoints": 3980,
+      "weeklyPoints": 790,
+      "monthlyPoints": 1840,
+      "totalMatches": 52,
+      "totalWins": 17
+    },
+    {
+      "username": "ShadowVex",
+      "gameUid": "8471920405",
+      "globalPoints": 3560,
+      "weeklyPoints": 710,
+      "monthlyPoints": 1620,
+      "totalMatches": 49,
+      "totalWins": 14
+    },
+    {
+      "username": "AegisCapt",
+      "gameUid": "9103847273",
+      "globalPoints": 3290,
+      "weeklyPoints": 640,
+      "monthlyPoints": 1490,
+      "totalMatches": 44,
+      "totalWins": 12
+    },
+    {
+      "username": "SniperDrift",
+      "gameUid": "6748291019",
+      "globalPoints": 2940,
+      "weeklyPoints": 580,
+      "monthlyPoints": 1320,
+      "totalMatches": 39,
+      "totalWins": 11
+    },
+    {
+      "username": "KryptonGG",
+      "gameUid": "3392018441",
+      "globalPoints": 2610,
+      "weeklyPoints": 490,
+      "monthlyPoints": 1180,
+      "totalMatches": 35,
+      "totalWins": 9
+    }
+  ]
+}

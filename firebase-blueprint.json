@@ -1,0 +1,568 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Public non-PII gaming profile for a Battles Game player.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Unique player handle displayed in tournaments and leaderboards.",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_.\\- ]+$"
+        },
+        "avatarId": {
+          "type": "string",
+          "description": "Selected preset crest avatar identifier.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gameName": {
+          "type": "string",
+          "description": "Primary esports game title.",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "gameUid": {
+          "type": "string",
+          "description": "Player Free Fire UID.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[0-9A-Za-z_\\-]+$"
+        },
+        "totalMatches": {
+          "type": "integer",
+          "description": "Total tournament matches played."
+        },
+        "totalWins": {
+          "type": "integer",
+          "description": "Total tournament matches won."
+        },
+        "totalLosses": {
+          "type": "integer",
+          "description": "Total tournament matches lost."
+        },
+        "totalKills": {
+          "type": "integer",
+          "description": "Cumulative eliminations recorded."
+        },
+        "totalEarnings": {
+          "type": "number",
+          "description": "Total demo coins earned across tournaments."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "avatarId",
+        "gameName",
+        "gameUid",
+        "totalMatches",
+        "totalWins",
+        "totalLosses",
+        "totalKills",
+        "totalEarnings",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Strictly isolated PII and wallet settings owned by the player.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Player full legal or display name.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address.",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "mobile": {
+          "type": "string",
+          "description": "Contact phone number.",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "walletBalance": {
+          "type": "number",
+          "description": "Current demo coin balance."
+        },
+        "rewardPoints": {
+          "type": "number",
+          "description": "Current bonus reward points."
+        },
+        "referralCode": {
+          "type": "string",
+          "description": "Player referral invite code.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "importanceNoticeEnabled": {
+          "type": "boolean",
+          "description": "Preference toggle for match importance notices."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "email",
+        "mobile",
+        "walletBalance",
+        "rewardPoints",
+        "referralCode",
+        "importanceNoticeEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Player-scoped match, wallet, or system notification.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Notification headline.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "description": "Notification body text.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Match", "Wallet", "Bonus", "System", "Rules"],
+          "description": "Category tag.",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the player has read the notification."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "message",
+        "category",
+        "read",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WalletTransactionRecord": {
+      "title": "WalletTransactionRecord",
+      "description": "Player demo wallet ledger record.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["deposit", "withdrawal", "entry", "refund", "bonus", "prize"],
+          "description": "Ledger entry type.",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "amount": {
+          "type": "number",
+          "description": "Coin delta amount."
+        },
+        "title": {
+          "type": "string",
+          "description": "Human-readable ledger summary.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Completed", "Pending", "Cancelled"],
+          "description": "Processing status.",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when recorded."
+        }
+      },
+      "required": [
+        "userId",
+        "type",
+        "amount",
+        "title",
+        "status",
+        "createdAt"
+      ]
+    },
+    "TournamentRegistration": {
+      "title": "TournamentRegistration",
+      "description": "Player tournament slot registration record.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tournamentId": {
+          "type": "string",
+          "description": "Tournament identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tournamentCode": {
+          "type": "string",
+          "description": "Short match code.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "tournamentName": {
+          "type": "string",
+          "description": "Tournament display title.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "playerUsername": {
+          "type": "string",
+          "description": "Registered in-game handle.",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "gameUid": {
+          "type": "string",
+          "description": "Player Free Fire UID.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[0-9A-Za-z_\\-]+$"
+        },
+        "teamName": {
+          "type": "string",
+          "description": "Team or solo entry name.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "teamSlot": {
+          "type": "integer",
+          "description": "Assigned team row number."
+        },
+        "positionSlot": {
+          "type": "integer",
+          "description": "Assigned position slot within team."
+        },
+        "teamMembers": {
+          "type": "array",
+          "description": "Up to 4 squad member names."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Confirmed", "Cancelled"],
+          "description": "Registration lifecycle status.",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "tournamentId",
+        "tournamentCode",
+        "tournamentName",
+        "playerUsername",
+        "gameUid",
+        "teamName",
+        "teamSlot",
+        "positionSlot",
+        "teamMembers",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupportTicketRecord": {
+      "title": "SupportTicketRecord",
+      "description": "Player support ticket inquiry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Author Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subject": {
+          "type": "string",
+          "description": "Ticket subject line.",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "description": "Detailed inquiry message.",
+          "minLength": 5,
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Open", "Resolved"],
+          "description": "Ticket resolution state.",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "reply": {
+          "type": "string",
+          "description": "Support response set only by admins.",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "subject",
+        "message",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator lookup document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Admin Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Admin email address.",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "AppInteriorConfig": {
+      "title": "AppInteriorConfig",
+      "description": "Admin-managed app branding, logos, login interior, banners, and game tile URLs.",
+      "type": "object",
+      "properties": {
+        "appName": {
+          "type": "string",
+          "description": "Application display title.",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "appLogoUrl": {
+          "type": "string",
+          "description": "Optional app header logo image URL.",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "homeBgColor": {
+          "type": "string",
+          "description": "Hex color for home arena background.",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{3,8}$"
+        },
+        "loginBgColor": {
+          "type": "string",
+          "description": "Hex color for login/register background.",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{3,8}$"
+        },
+        "loginAccentColor": {
+          "type": "string",
+          "description": "Hex color for login/register accent and buttons.",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{3,8}$"
+        },
+        "loginHeadingLine1": {
+          "type": "string",
+          "description": "First heading line on login/register screen.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "loginHeadingLine2": {
+          "type": "string",
+          "description": "Second heading line on login/register screen.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "loginLogoUrl": {
+          "type": "string",
+          "description": "Optional logo image URL on login/register screen.",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "bannersCount": {
+          "type": "integer",
+          "description": "Number of configured banner slides."
+        },
+        "gameTilesCount": {
+          "type": "integer",
+          "description": "Number of configured game category tiles."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last interior update."
+        }
+      },
+      "required": [
+        "appName",
+        "appLogoUrl",
+        "homeBgColor",
+        "loginBgColor",
+        "loginAccentColor",
+        "loginHeadingLine1",
+        "loginHeadingLine2",
+        "loginLogoUrl",
+        "bannersCount",
+        "gameTilesCount",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public gaming profile documents without PII."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Strictly isolated player PII and demo wallet settings."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Player-owned notifications subcollection."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/WalletTransactionRecord" },
+      "description": "Player-owned demo wallet ledger subcollection."
+    },
+    "/registrations/{registrationId}": {
+      "schema": { "$ref": "#/entities/TournamentRegistration" },
+      "description": "Tournament match slot registrations owned by players."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicketRecord" },
+      "description": "Player support inquiries and resolutions."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator access records."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppInteriorConfig" },
+      "description": "Admin-managed app interior, logo URLs, and theme configuration."
+    }
+  }
+}
