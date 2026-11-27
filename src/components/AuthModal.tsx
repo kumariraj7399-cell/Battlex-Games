@@ -1,9 +1,72 @@
-import { CheckCircle2, X } from 'lucide-react';
-import { useState } from 'react';
+import { CheckCircle2, UserCheck, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { api, setAuthToken } from '../api/client';
 import { ensureFirebasePlayerDocs, signInWithGooglePopup } from '../firebase';
 import type { AppInteriorConfig, UserProfile } from '../types';
 import type { InfoDocType } from './MenuView';
+
+const SAVED_ACCOUNTS_KEY = 'bg_saved_accounts';
+
+export interface SavedAccountHint {
+  username: string;
+  email: string;
+  fullName: string;
+  avatarId: string;
+  authType: 'google' | 'password';
+}
+
+function readSavedAccounts(): SavedAccountHint[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(SAVED_ACCOUNTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is SavedAccountHint =>
+          Boolean(item) &&
+          typeof item.email === 'string' &&
+          typeof item.username === 'string' &&
+          (item.authType === 'google' || item.authType === 'password'),
+      )
+      .slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+export function saveAccountHint(user: UserProfile, authType: 'google' | 'password'): SavedAccountHint[] {
+  const hint: SavedAccountHint = {
+    username: user.username,
+    email: user.email,
+    fullName: user.fullName || user.username,
+    avatarId: user.avatarId || 'crest-cyan',
+    authType,
+  };
+  const existing = readSavedAccounts().filter(
+    (entry) => entry.email.toLowerCase() !== user.email.toLowerCase(),
+  );
+  const next = [hint, ...existing].slice(0, 5);
+  try {
+    window.localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return next;
+}
+
+function removeSavedAccountHint(emailToRemove: string): SavedAccountHint[] {
+  const next = readSavedAccounts().filter(
+    (entry) => entry.email.toLowerCase() !== emailToRemove.toLowerCase(),
+  );
+  try {
+    window.localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -12,6 +75,7 @@ interface AuthModalProps {
   onClose: () => void;
   onAuthenticated: (user: UserProfile) => void;
   onOpenInfo?: (doc: InfoDocType) => void;
+  onOpenAdmin?: () => void;
 }
 
 export function AuthModal({
@@ -21,6 +85,7 @@ export function AuthModal({
   onClose,
   onAuthenticated,
   onOpenInfo,
+  onOpenAdmin,
 }: AuthModalProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [identifier, setIdentifier] = useState('');
@@ -39,6 +104,16 @@ export function AuthModal({
   const [forgotNote, setForgotNote] = useState(false);
   const [loading, setLoading] = useState(false);
   const [createdUser, setCreatedUser] = useState<UserProfile | null>(null);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccountHint[]>(() => readSavedAccounts());
+
+  useEffect(() => {
+    if (isOpen) {
+      setSavedAccounts(readSavedAccounts());
+      setPassword('');
+      setError('');
+      setForgotNote(false);
+    }
+  }, [isOpen]);
 
   if (!isOpen) {
     return null;
@@ -59,6 +134,7 @@ export function AuthModal({
       const idToken = await fbUser.getIdToken();
       const res = await api.googleLogin(idToken);
       setAuthToken(res.token);
+      setSavedAccounts(saveAccountHint(res.user, 'google'));
       await ensureFirebasePlayerDocs(fbUser, res.user);
       if (res.isNewUser) {
         setCreatedUser(res.user);
@@ -81,6 +157,7 @@ export function AuthModal({
       if (mode === 'login') {
         const res = await api.login({ identifier, password });
         setAuthToken(res.token);
+        setSavedAccounts(saveAccountHint(res.user, 'password'));
         onAuthenticated(res.user);
         onClose();
       } else {
@@ -94,6 +171,7 @@ export function AuthModal({
           referralCode: referralCode.trim() || undefined,
         });
         setAuthToken(res.token);
+        setSavedAccounts(saveAccountHint(res.user, 'password'));
         setCreatedUser(res.user);
       }
     } catch (err) {
@@ -205,6 +283,24 @@ export function AuthModal({
                 </h2>
               </div>
 
+              {appConfig?.maintenanceMode && (
+                <div className="mb-4 rounded-2xl bg-amber-100 border border-amber-300 px-4 py-2.5 text-xs font-medium text-amber-900">
+                  Maintenance Mode is currently active. Tournament entries are temporarily paused.
+                </div>
+              )}
+
+              {mode === 'login' && appConfig?.loginEnabled === false && (
+                <div className="mb-4 rounded-2xl bg-rose-100 border border-rose-300 px-4 py-2.5 text-xs font-medium text-rose-800">
+                  Player login is currently paused by the administrator.
+                </div>
+              )}
+
+              {mode === 'register' && appConfig?.registrationEnabled === false && (
+                <div className="mb-4 rounded-2xl bg-rose-100 border border-rose-300 px-4 py-2.5 text-xs font-medium text-rose-800">
+                  New player registration is currently paused by the administrator.
+                </div>
+              )}
+
               {error && (
                 <div className="mb-4 rounded-2xl bg-rose-100 border border-rose-300 px-4 py-2.5 text-xs font-medium text-rose-800">
                   {error}
@@ -220,6 +316,50 @@ export function AuthModal({
               <form onSubmit={handleSubmit} className="space-y-3.5">
                 {mode === 'login' ? (
                   <>
+                    {savedAccounts.length > 0 && (
+                      <div className="space-y-2 pb-1">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 px-1">
+                          Saved Accounts
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {savedAccounts.map((acc) => (
+                            <div
+                              key={acc.email}
+                              className="inline-flex items-center gap-1 rounded-full bg-white shadow-[0_2px_8px_rgba(0,0,0,0.08)] pl-2.5 pr-1.5 py-1 border border-slate-200"
+                            >
+                              <button
+                                type="button"
+                                disabled={loading}
+                                onClick={() => {
+                                  if (acc.authType === 'google') {
+                                    void handleGoogleAuth();
+                                  } else {
+                                    setIdentifier(acc.email);
+                                    setError('');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-2 text-left text-xs font-semibold text-slate-800 hover:text-slate-950"
+                              >
+                                <UserCheck className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
+                                <span className="max-w-[140px] truncate">@{acc.username}</span>
+                                <span className="text-[10px] font-normal text-slate-500">
+                                  ({acc.authType === 'google' ? 'Google' : 'ID'})
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Remove saved account ${acc.username}`}
+                                onClick={() => setSavedAccounts(removeSavedAccountHint(acc.email))}
+                                className="w-5 h-5 rounded-full hover:bg-slate-200 flex items-center justify-center text-slate-400 hover:text-slate-700"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     <input
                       type="text"
                       required
@@ -300,7 +440,9 @@ export function AuthModal({
                         </button>
                       </div>
 
-                      <p className="text-[11px] font-medium text-slate-600 pt-1">{appName}</p>
+                      <p className="text-[11px] font-medium text-slate-600 pt-1">
+                        {appName} {appConfig?.appVersion ? `· v${appConfig.appVersion}` : ''}
+                      </p>
                       <p className="text-[13px] text-slate-800">
                         Don&apos;t have account?{' '}
                         <button
@@ -311,6 +453,15 @@ export function AuthModal({
                           Sign Up
                         </button>
                       </p>
+                      {onOpenAdmin && (
+                        <button
+                          type="button"
+                          onClick={onOpenAdmin}
+                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 underline-offset-2 hover:underline"
+                        >
+                          Admin / Staff Login
+                        </button>
+                      )}
                     </div>
                   </>
                 ) : (

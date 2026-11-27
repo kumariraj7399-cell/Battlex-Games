@@ -3,195 +3,39 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import type { NextFunction, Request, Response } from 'express';
+import type { Request, Response } from 'express';
 import {
   adeptStore,
   hashPassword,
   maskGameUid,
   verifyPassword,
-  type StoredTournament,
   type StoredUser,
-  type UserRole,
 } from './server/store.ts';
+import {
+  clearSessionCookie,
+  createSessionAndToken,
+  extractBearer,
+  getClientIp,
+  optionalAuth,
+  OWNER_SUPER_ADMIN_EMAIL,
+  recordLoginAttempt,
+  requireAuth,
+  revokeSessionByToken,
+  sanitizePublicPaymentGateway,
+  sanitizeTournament,
+  sanitizeUser,
+  setSessionCookie,
+  verifyFirebaseIdToken,
+  type AuthedRequest,
+} from './server/authHelpers.ts';
+import {
+  initiateGatewayOrder,
+  pollOrderStatus,
+  processGatewayCallback,
+} from './server/paymentGateway.ts';
+import { registerAdminRoutes } from './server/adminRoutes.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
-
-interface TokenPayload {
-  sub: string;
-  role: UserRole;
-  exp: number;
-}
-
-interface AuthedRequest extends Request {
-  authUser?: StoredUser;
-  authPayload?: TokenPayload;
-}
-
-function signToken(userId: string, role: UserRole): string {
-  const payload: TokenPayload = {
-    sub: userId,
-    role,
-    exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
-  };
-  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
-  return `${encoded}.${sig}`;
-}
-
-function verifyToken(token: string): TokenPayload | null {
-  const parts = token.split('.');
-  if (parts.length !== 2) {
-    return null;
-  }
-  const [encoded, sig] = parts;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
-  const sigBuf = Buffer.from(sig);
-  const expBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as TokenPayload;
-    if (!parsed.sub || !parsed.exp || parsed.exp < Date.now()) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function sanitizeUser(user: StoredUser) {
-  return {
-    id: user.id,
-    fullName: user.fullName,
-    username: user.username,
-    email: user.email,
-    mobile: user.mobile,
-    gameName: user.gameName,
-    gameUid: user.gameUid,
-    avatarId: user.avatarId,
-    registrationDate: user.registrationDate,
-    totalMatches: user.totalMatches,
-    totalKills: user.totalKills ?? 0,
-    totalEarnings: user.totalEarnings ?? 0,
-    totalWins: user.totalWins,
-    totalLosses: user.totalLosses,
-    accountStatus: user.accountStatus,
-    role: user.role,
-    walletBalance: user.walletBalance,
-    rewardPoints: user.rewardPoints,
-    referralCode: user.referralCode,
-    referredBy: user.referredBy,
-    dailyRewardLastClaimed: user.dailyRewardLastClaimed,
-    claimedAchievements: user.claimedAchievements,
-    importanceNoticeEnabled: user.importanceNoticeEnabled ?? true,
-  };
-}
-
-function sanitizeTournament(t: StoredTournament, userId?: string) {
-  const joined = userId
-    ? adeptStore
-        .getState()
-        .registrations.some((r) => r.tournamentId === t.id && r.userId === userId && r.status === 'Confirmed')
-    : false;
-  return {
-    id: t.id,
-    code: t.code,
-    name: t.name,
-    gameCategory: t.gameCategory,
-    gameMode: t.gameMode,
-    mapName: t.mapName,
-    matchType: t.matchType,
-    entryFee: t.entryFee,
-    prizePool: t.prizePool,
-    perKillReward: t.perKillReward,
-    totalSlots: t.totalSlots,
-    joinedCount: t.joinedCount,
-    matchDate: t.matchDate,
-    matchTime: t.matchTime,
-    registrationStatus: t.registrationStatus,
-    matchStatus: t.matchStatus,
-    bannerUrl: t.bannerUrl,
-    rules: t.rules,
-    prizeDistribution: t.prizeDistribution,
-    roomRevealed: t.roomRevealed,
-    matchInstructions: t.matchInstructions,
-    resultStatus: t.resultStatus,
-    winnerInfo: t.winnerInfo,
-    participants: t.participants.map((p) => ({
-      username: p.username,
-      teamName: p.teamName,
-      teamSlot: p.teamSlot,
-      positionSlot: p.positionSlot,
-      gameUidMasked: p.gameUidMasked,
-      joinedAt: p.joinedAt,
-    })),
-    isUserJoined: joined,
-  };
-}
-
-function extractBearer(req: Request): string | null {
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) {
-    return null;
-  }
-  return header.slice(7).trim();
-}
-
-function optionalAuth(req: AuthedRequest, _res: Response, next: NextFunction): void {
-  const token = extractBearer(req);
-  if (token) {
-    const payload = verifyToken(token);
-    if (payload) {
-      const user = adeptStore.getState().users.find((u) => u.id === payload.sub);
-      if (user) {
-        req.authUser = user;
-        req.authPayload = payload;
-      }
-    }
-  }
-  next();
-}
-
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const token = extractBearer(req);
-  if (!token) {
-    res.status(401).json({ error: 'Authentication required. Please sign in.' });
-    return;
-  }
-  const payload = verifyToken(token);
-  if (!payload) {
-    res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
-    return;
-  }
-  const user = adeptStore.getState().users.find((u) => u.id === payload.sub);
-  if (!user) {
-    res.status(401).json({ error: 'Account not found.' });
-    return;
-  }
-  if (user.accountStatus === 'Restricted') {
-    res.status(403).json({ error: 'Account is currently restricted by moderation.' });
-    return;
-  }
-  req.authUser = user;
-  req.authPayload = payload;
-  next();
-}
-
-function requireRole(roles: UserRole[]) {
-  return (req: AuthedRequest, res: Response, next: NextFunction): void => {
-    if (!req.authUser || !roles.includes(req.authUser.role)) {
-      res.status(403).json({ error: 'Insufficient permissions for this action.' });
-      return;
-    }
-    next();
-  };
-}
 
 function verifyPasscodeConstantTime(provided: string, expected: string): boolean {
   const a = crypto.createHash('sha256').update(provided).digest();
@@ -201,44 +45,68 @@ function verifyPasscodeConstantTime(provided: string, expected: string): boolean
 
 function buildLeaderboard(scope: 'Global' | 'Weekly' | 'Monthly') {
   const db = adeptStore.getState();
-  const combined = [
-    ...db.leaderboardSeeds.map((s) => ({
-      username: s.username,
-      gameUid: s.gameUid,
-      points: scope === 'Weekly' ? s.weeklyPoints : scope === 'Monthly' ? s.monthlyPoints : s.globalPoints,
-      totalMatches: s.totalMatches,
-      totalWins: s.totalWins,
-    })),
-    ...db.users.map((u) => ({
+  const activeUsers = db.users.filter((u) => u.accountStatus !== 'Blocked');
+
+  const combined = activeUsers.map((u) => {
+    const scale = scope === 'Weekly' ? 0.5 : scope === 'Monthly' ? 0.8 : 1;
+    const displayEarnings = scope === 'Global' ? u.totalEarnings : Math.round(u.totalEarnings * scale);
+    return {
       username: u.username,
       gameUid: u.gameUid,
-      points:
-        scope === 'Weekly'
-          ? Math.round(u.rewardPoints * 0.4 + u.totalWins * 80)
-          : scope === 'Monthly'
-            ? Math.round(u.rewardPoints * 0.7 + u.totalWins * 120)
-            : u.rewardPoints + u.totalWins * 150,
+      walletBalance: u.walletBalance,
+      points: u.rewardPoints + u.totalWins * 150,
       totalMatches: u.totalMatches,
       totalWins: u.totalWins,
-    })),
-  ];
+      totalLosses: u.totalLosses,
+      totalKills: u.totalKills,
+      totalEarnings: displayEarnings,
+    };
+  });
 
-  combined.sort((a, b) => b.points - a.points || b.totalWins - a.totalWins);
+  combined.sort(
+    (a, b) =>
+      b.walletBalance - a.walletBalance ||
+      b.totalEarnings - a.totalEarnings ||
+      b.totalWins - a.totalWins ||
+      b.totalKills - a.totalKills ||
+      b.totalMatches - a.totalMatches ||
+      b.points - a.points,
+  );
 
-  return combined.slice(0, 25).map((entry, idx) => ({
+  return combined.map((entry, idx) => ({
     rank: idx + 1,
     username: entry.username,
     gameUid: maskGameUid(entry.gameUid),
+    walletBalance: entry.walletBalance,
     points: entry.points,
     totalMatches: entry.totalMatches,
     totalWins: entry.totalWins,
+    totalLosses: entry.totalLosses,
+    totalKills: entry.totalKills,
+    totalEarnings: entry.totalEarnings,
     winRate: entry.totalMatches > 0 ? Math.round((entry.totalWins / entry.totalMatches) * 100) : 0,
   }));
 }
 
 async function startServer(): Promise<void> {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '5mb',
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBodyString?: string }).rawBodyString = buf.toString('utf8');
+      },
+    }),
+  );
+  app.use(
+    express.urlencoded({
+      extended: false,
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBodyString?: string }).rawBodyString = buf.toString('utf8');
+      },
+    }),
+  );
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -250,13 +118,31 @@ async function startServer(): Promise<void> {
   app.get('/api/bootstrap', optionalAuth, (req: AuthedRequest, res: Response) => {
     const db = adeptStore.getState();
     const userId = req.authUser?.id;
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    const activeBanners = db.appConfig.banners
+      .filter((b) => {
+        if (b.active === false) return false;
+        if (b.startDate && b.startDate > todayIso) return false;
+        if (b.endDate && b.endDate < todayIso) return false;
+        return true;
+      })
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
+
+    const publishedAnnouncements = db.announcements.filter((a) => a.published !== false);
+    const publishedTournaments = db.tournaments.filter((t) => t.published !== false);
+    const activeTiles = db.appConfig.gameTiles.filter((g) => g.status !== 'Inactive');
 
     res.json({
       user: req.authUser ? sanitizeUser(req.authUser) : null,
-      announcements: db.announcements,
-      banners: db.appConfig.banners,
-      appConfig: db.appConfig,
-      tournaments: db.tournaments.map((t) => sanitizeTournament(t, userId)),
+      announcements: publishedAnnouncements,
+      banners: activeBanners,
+      appConfig: {
+        ...db.appConfig,
+        gameTiles: activeTiles,
+        banners: activeBanners,
+      },
+      tournaments: publishedTournaments.map((t) => sanitizeTournament(t, userId)),
       leaderboard: {
         Global: buildLeaderboard('Global'),
         Weekly: buildLeaderboard('Weekly'),
@@ -264,13 +150,24 @@ async function startServer(): Promise<void> {
       },
       adminStatus: {
         envConfigured: Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0),
-        claimed: Boolean(db.adminClaimHash),
+        claimed: Boolean(db.adminClaimHash) || db.adminAccounts.length > 0,
       },
+      paymentGateway: sanitizePublicPaymentGateway(),
     });
   });
 
   // Register new player account
   app.post('/api/auth/register', (req: Request, res: Response) => {
+    const db = adeptStore.getState();
+    if (db.appConfig.maintenanceMode) {
+      res.status(503).json({ error: 'Platform is currently in maintenance mode. Try again shortly.' });
+      return;
+    }
+    if (db.appConfig.registrationEnabled === false) {
+      res.status(403).json({ error: 'New player registrations are temporarily disabled by Admin.' });
+      return;
+    }
+
     const body = req.body as Record<string, unknown>;
     const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
     const username = typeof body.username === 'string' ? body.username.trim() : '';
@@ -306,7 +203,6 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const db = adeptStore.getState();
     if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase() || u.email === email)) {
       res.status(409).json({ error: 'Username or email is already registered.' });
       return;
@@ -315,14 +211,20 @@ async function startServer(): Promise<void> {
     const { hash, salt } = hashPassword(password);
     const userId = `usr-${crypto.randomUUID().slice(0, 8)}`;
     const nowIso = new Date().toISOString();
-    const myRefCode = `BG${username.slice(0, 4).toUpperCase()}${crypto.randomInt(100, 999)}`;
+    const myRefCode = username;
 
     let initialBonus = 250;
     let referredByUser: StoredUser | undefined;
-    if (referralInput) {
-      referredByUser = db.users.find((u) => u.referralCode === referralInput);
+    const refBonus = db.referralSettings.enabled ? db.referralSettings.refereeBonus : 0;
+    const referrerBonus = db.referralSettings.enabled ? db.referralSettings.referrerBonus : 0;
+    if (referralInput && db.referralSettings.enabled) {
+      referredByUser = db.users.find(
+        (u) =>
+          u.username.toUpperCase() === referralInput ||
+          u.referralCode.toUpperCase() === referralInput,
+      );
       if (referredByUser) {
-        initialBonus += 50;
+        initialBonus += refBonus;
       }
     }
 
@@ -352,6 +254,7 @@ async function startServer(): Promise<void> {
       dailyRewardLastClaimed: null,
       claimedAchievements: [],
       importanceNoticeEnabled: true,
+      lastActiveAt: nowIso,
     };
 
     db.users.push(newUser);
@@ -372,54 +275,86 @@ async function startServer(): Promise<void> {
       id: `ntf-${crypto.randomUUID().slice(0, 8)}`,
       userId,
       category: 'System',
-      title: 'Welcome to Battles Game',
+      title: `Welcome to ${db.appConfig.appName}`,
       message: 'Your verified player profile is active with 250 demo coins.',
       read: false,
       createdAt: nowIso,
     });
 
-    if (referredByUser) {
-      referredByUser.rewardPoints += 50;
-      referredByUser.walletBalance += 50;
+    if (referredByUser && referrerBonus > 0) {
+      referredByUser.rewardPoints += referrerBonus;
+      referredByUser.walletBalance += referrerBonus;
       db.referrals.unshift({
         id: `ref-${crypto.randomUUID().slice(0, 8)}`,
         referrerUserId: referredByUser.id,
         referredUserId: userId,
         referredUsername: username,
-        bonusAwarded: 50,
+        referrerUsername: referredByUser.username,
+        bonusAwarded: referrerBonus,
+        status: 'Completed',
         createdAt: nowIso,
       });
       db.transactions.unshift({
         id: `tx-${crypto.randomUUID().slice(0, 8)}`,
         userId: referredByUser.id,
         type: 'bonus',
-        amount: 50,
+        amount: referrerBonus,
         direction: 'credit',
         title: `Referral Bonus (${username})`,
         referenceId: myRefCode,
         status: 'Completed',
         createdAt: nowIso,
       });
-      db.transactions.unshift({
-        id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-        userId,
-        type: 'bonus',
-        amount: 50,
-        direction: 'credit',
-        title: `Referral Sign-Up Bonus (${referredByUser.referralCode})`,
-        referenceId: referredByUser.referralCode,
-        status: 'Completed',
-        createdAt: nowIso,
-      });
+      if (refBonus > 0) {
+        db.transactions.unshift({
+          id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+          userId,
+          type: 'bonus',
+          amount: refBonus,
+          direction: 'credit',
+          title: `Referral Sign-Up Bonus (${referredByUser.referralCode})`,
+          referenceId: referredByUser.referralCode,
+          status: 'Completed',
+          createdAt: nowIso,
+        });
+      }
     }
 
+    const ip = getClientIp(req);
+    recordLoginAttempt({
+      actorType: 'user',
+      actorId: newUser.id,
+      email: newUser.email,
+      username: newUser.username,
+      role: 'user',
+      success: true,
+      ip,
+    });
+    const token = createSessionAndToken({
+      actorType: 'user',
+      actorId: newUser.id,
+      email: newUser.email,
+      username: newUser.username,
+      role: newUser.role,
+      ip,
+    });
+    setSessionCookie(req, res, token);
     adeptStore.persist();
-    const token = signToken(newUser.id, newUser.role);
     res.status(201).json({ token, user: sanitizeUser(newUser) });
   });
 
   // Login existing player
   app.post('/api/auth/login', (req: Request, res: Response) => {
+    const db = adeptStore.getState();
+    if (db.appConfig.maintenanceMode) {
+      res.status(503).json({ error: 'App is currently in maintenance mode.' });
+      return;
+    }
+    if (db.appConfig.loginEnabled === false) {
+      res.status(403).json({ error: 'Player logins are temporarily disabled by Admin.' });
+      return;
+    }
+
     const body = req.body as Record<string, unknown>;
     const identifier = typeof body.identifier === 'string' ? body.identifier.trim().toLowerCase() : '';
     const normalizedPhone = identifier.replace(/^\+\d{1,3}/, '').replace(/\s+/g, '');
@@ -430,114 +365,60 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const db = adeptStore.getState();
     const user = db.users.find(
       (u) =>
         u.email.toLowerCase() === identifier ||
         u.username.toLowerCase() === identifier ||
         (normalizedPhone.length >= 8 && u.mobile === normalizedPhone),
     );
+    const ip = getClientIp(req);
 
     if (!user || !verifyPassword(password, user.passwordHash, user.passwordSalt)) {
+      recordLoginAttempt({
+        actorType: 'user',
+        actorId: user?.id || 'unknown',
+        email: identifier,
+        username: user?.username || identifier,
+        role: 'user',
+        success: false,
+        reason: 'Invalid credentials',
+        ip,
+      });
+      adeptStore.persist();
       res.status(401).json({ error: 'Invalid credentials.' });
       return;
     }
 
-    if (user.accountStatus === 'Restricted') {
-      res.status(403).json({ error: 'This account has been restricted.' });
+    if (user.accountStatus === 'Restricted' || user.accountStatus === 'Blocked' || user.accountStatus === 'Suspended') {
+      res.status(403).json({ error: `This account is currently ${user.accountStatus.toLowerCase()}.` });
       return;
     }
 
-    const token = signToken(user.id, user.role);
+    user.lastActiveAt = new Date().toISOString();
+    recordLoginAttempt({
+      actorType: 'user',
+      actorId: user.id,
+      email: user.email,
+      username: user.username,
+      role: user.role,
+      success: true,
+      ip,
+    });
+    const token = createSessionAndToken({
+      actorType: 'user',
+      actorId: user.id,
+      email: user.email,
+      username: user.username,
+      role: user.role,
+      ip,
+    });
+    setSessionCookie(req, res, token);
+    adeptStore.persist();
     res.json({ token, user: sanitizeUser(user) });
   });
 
-  // Cryptographic Firebase Google ID Token verification (no firebase-admin required)
-  let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
-  async function getFirebasePublicCerts(): Promise<Record<string, string>> {
-    if (cachedGoogleCerts && Date.now() < cachedGoogleCerts.expiresAt) {
-      return cachedGoogleCerts.certs;
-    }
-    const certRes = await fetch(
-      'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com',
-    );
-    if (!certRes.ok) {
-      throw new Error('Unable to fetch Firebase verification certificates.');
-    }
-    const cacheControl = certRes.headers.get('cache-control') || '';
-    const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl);
-    const maxAgeMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600 * 1000;
-    const certs = (await certRes.json()) as Record<string, string>;
-    cachedGoogleCerts = { certs, expiresAt: Date.now() + maxAgeMs };
-    return certs;
-  }
-
-  async function verifyFirebaseIdToken(idToken: string): Promise<{
-    sub: string;
-    email: string;
-    email_verified: boolean;
-    name?: string;
-  }> {
-    const parts = idToken.split('.');
-    if (parts.length !== 3) {
-      throw new Error('Malformed Firebase ID token.');
-    }
-    const [headerB64, payloadB64, sigB64] = parts;
-    const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
-      alg?: string;
-      kid?: string;
-    };
-    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
-      aud?: string;
-      iss?: string;
-      sub?: string;
-      exp?: number;
-      iat?: number;
-      email?: string;
-      email_verified?: boolean;
-      name?: string;
-    };
-
-    if (header.alg !== 'RS256' || !header.kid) {
-      throw new Error('Unsupported Firebase token signature.');
-    }
-    const projectId = 'battle-games-1b6f6';
-    const nowSec = Math.floor(Date.now() / 1000);
-    if (
-      payload.aud !== projectId ||
-      payload.iss !== `https://securetoken.google.com/${projectId}` ||
-      !payload.sub ||
-      typeof payload.exp !== 'number' ||
-      payload.exp <= nowSec
-    ) {
-      throw new Error('Firebase token validation failed.');
-    }
-    if (!payload.email || payload.email_verified !== true) {
-      throw new Error('Verified Google email is required.');
-    }
-
-    const certs = await getFirebasePublicCerts();
-    const pem = certs[header.kid];
-    if (!pem) {
-      throw new Error('Firebase signing key not found.');
-    }
-    const verifier = crypto.createVerify('RSA-SHA256');
-    verifier.update(`${headerB64}.${payloadB64}`);
-    verifier.end();
-    const valid = verifier.verify(pem, Buffer.from(sigB64, 'base64url'));
-    if (!valid) {
-      throw new Error('Invalid Firebase ID token signature.');
-    }
-
-    return {
-      sub: payload.sub,
-      email: payload.email.toLowerCase(),
-      email_verified: true,
-      name: payload.name,
-    };
-  }
-
   app.post('/api/auth/google', async (req: Request, res: Response) => {
+    const db = adeptStore.getState();
     const body = req.body as Record<string, unknown>;
     const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
     if (!idToken) {
@@ -547,12 +428,20 @@ async function startServer(): Promise<void> {
 
     try {
       const verified = await verifyFirebaseIdToken(idToken);
-      const db = adeptStore.getState();
-      const isOwnerEmail = verified.email === 'kumariraj7399@gmail.com';
+      const isOwnerEmail = verified.email === OWNER_SUPER_ADMIN_EMAIL;
+      if (db.appConfig.maintenanceMode && !isOwnerEmail) {
+        res.status(503).json({ error: 'App is currently in maintenance mode.' });
+        return;
+      }
+
       let user = db.users.find((u) => u.email.toLowerCase() === verified.email);
       let isNewUser = false;
 
       if (!user) {
+        if (db.appConfig.registrationEnabled === false && !isOwnerEmail) {
+          res.status(403).json({ error: 'New registrations are currently closed.' });
+          return;
+        }
         isNewUser = true;
         const baseName = (verified.name || verified.email.split('@')[0] || 'Player')
           .replace(/[^a-zA-Z0-9_]/g, '')
@@ -564,7 +453,7 @@ async function startServer(): Promise<void> {
         const { hash, salt } = hashPassword(crypto.randomBytes(24).toString('hex'));
         const userId = `usr-${crypto.randomUUID().slice(0, 8)}`;
         const nowIso = new Date().toISOString();
-        const myRefCode = `BG${candidate.slice(0, 4).toUpperCase()}${crypto.randomInt(100, 999)}`;
+        const myRefCode = candidate;
 
         user = {
           id: userId,
@@ -584,7 +473,7 @@ async function startServer(): Promise<void> {
           totalWins: 0,
           totalLosses: 0,
           accountStatus: 'Verified',
-          role: isOwnerEmail ? 'admin' : 'user',
+          role: isOwnerEmail ? 'super_admin' : 'user',
           walletBalance: 250,
           rewardPoints: 50,
           referralCode: myRefCode,
@@ -592,6 +481,7 @@ async function startServer(): Promise<void> {
           dailyRewardLastClaimed: null,
           claimedAchievements: [],
           importanceNoticeEnabled: true,
+          lastActiveAt: nowIso,
         };
 
         db.users.push(user);
@@ -610,23 +500,41 @@ async function startServer(): Promise<void> {
           id: `ntf-${crypto.randomUUID().slice(0, 8)}`,
           userId,
           category: 'System',
-          title: 'Welcome to Battles Game',
+          title: `Welcome to ${db.appConfig.appName}`,
           message: 'Your Google account is verified with 250 demo coins.',
           read: false,
           createdAt: nowIso,
         });
-        adeptStore.persist();
-      } else if (isOwnerEmail && user.role !== 'admin') {
-        user.role = 'admin';
-        adeptStore.persist();
+      } else if (isOwnerEmail && user.role !== 'super_admin') {
+        user.role = 'super_admin';
       }
 
-      if (user.accountStatus === 'Restricted') {
-        res.status(403).json({ error: 'This account has been restricted.' });
+      if (user.accountStatus === 'Restricted' || user.accountStatus === 'Blocked' || user.accountStatus === 'Suspended') {
+        res.status(403).json({ error: `This account is currently ${user.accountStatus.toLowerCase()}.` });
         return;
       }
 
-      const token = signToken(user.id, user.role);
+      const ip = getClientIp(req);
+      user.lastActiveAt = new Date().toISOString();
+      recordLoginAttempt({
+        actorType: isOwnerEmail ? 'admin' : 'user',
+        actorId: user.id,
+        email: user.email,
+        username: user.username,
+        role: user.role,
+        success: true,
+        ip,
+      });
+      const token = createSessionAndToken({
+        actorType: 'user',
+        actorId: user.id,
+        email: user.email,
+        username: user.username,
+        role: user.role,
+        ip,
+      });
+      setSessionCookie(req, res, token);
+      adeptStore.persist();
       res.json({ token, user: sanitizeUser(user), isNewUser });
     } catch (err) {
       res.status(401).json({
@@ -635,7 +543,15 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // First-run Admin Claim or Passcode Verification (per security guidelines)
+  // Logout player (revokes session and clears persistent cookie, keeps saved data intact)
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    const token = extractBearer(req);
+    revokeSessionByToken(token);
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  });
+
+  // First-run Admin Claim or Passcode Verification
   app.post('/api/admin/claim', requireAuth, (req: AuthedRequest, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const passcode = typeof body.passcode === 'string' ? body.passcode : '';
@@ -655,7 +571,6 @@ async function startServer(): Promise<void> {
         return;
       }
     } else if (!db.adminClaimHash || !db.adminClaimSalt) {
-      // First-run atomic bootstrap claim
       const { hash, salt } = hashPassword(passcode);
       db.adminClaimHash = hash;
       db.adminClaimSalt = salt;
@@ -668,9 +583,16 @@ async function startServer(): Promise<void> {
 
     const user = req.authUser!;
     user.role = requestedRole;
+    const token = createSessionAndToken({
+      actorType: 'user',
+      actorId: user.id,
+      email: user.email,
+      username: user.username,
+      role: user.role,
+      ip: getClientIp(req),
+    });
+    setSessionCookie(req, res, token);
     adeptStore.persist();
-
-    const token = signToken(user.id, user.role);
     res.json({ token, user: sanitizeUser(user) });
   });
 
@@ -962,7 +884,7 @@ async function startServer(): Promise<void> {
   // Only registered participants (when roomRevealed/Ongoing) or Staff/Admin can read Room ID & Password
   app.get('/api/tournaments/:id/room', requireAuth, (req: AuthedRequest, res: Response) => {
     const db = adeptStore.getState();
-    const user = req.authUser!;
+    const user = req.authUser;
     const tournament = db.tournaments.find((t) => t.id === req.params.id);
 
     if (!tournament) {
@@ -970,10 +892,14 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const isPrivileged = user.role === 'admin' || user.role === 'staff';
-    const isRegistered = db.registrations.some(
-      (r) => r.tournamentId === tournament.id && r.userId === user.id && r.status === 'Confirmed',
-    );
+    const isPrivileged =
+      Boolean(req.authActor) ||
+      (user ? user.role === 'super_admin' || user.role === 'admin' || user.role === 'staff' : false);
+    const isRegistered = user
+      ? db.registrations.some(
+          (r) => r.tournamentId === tournament.id && r.userId === user.id && r.status === 'Confirmed',
+        )
+      : false;
 
     if (!isPrivileged && !isRegistered) {
       res.status(403).json({
@@ -1009,46 +935,128 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // Wallet: Deposit (minimum ₹10)
-  app.post('/api/wallet/deposit', requireAuth, (req: AuthedRequest, res: Response) => {
+  // Wallet: Unverified instant deposit endpoint disabled — requires gateway return verification
+  app.post('/api/wallet/deposit', requireAuth, (_req: AuthedRequest, res: Response) => {
+    res.status(400).json({
+      error: 'Direct unverified deposits are disabled. Initiate payment through the Payment Gateway.',
+    });
+  });
+
+  // Wallet: Initiate Payment Gateway Deposit (stays Pending until gateway return call verifies payment)
+  app.post('/api/wallet/deposit/initiate', requireAuth, async (req: AuthedRequest, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const amount = Number(body.amount);
-    if (!Number.isInteger(amount) || amount < 10 || amount > 50000) {
-      res.status(400).json({ error: 'Minimum deposit is ₹10 (max ₹50,000).' });
+    const user = req.authUser!;
+    const proto =
+      (typeof req.headers['x-forwarded-proto'] === 'string'
+        ? req.headers['x-forwarded-proto'].split(',')[0].trim()
+        : '') || req.protocol;
+    const host =
+      (typeof req.headers['x-forwarded-host'] === 'string'
+        ? req.headers['x-forwarded-host'].split(',')[0].trim()
+        : '') ||
+      req.headers.host ||
+      `localhost:${PORT}`;
+    const baseUrl = `${proto}://${host}`;
+
+    try {
+      const result = await initiateGatewayOrder({ user, amount, baseUrl });
+      res.status(201).json({
+        order: result.order,
+        transaction: result.transaction,
+        user: sanitizeUser(user),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Could not initiate payment gateway order.',
+      });
+    }
+  });
+
+  // Wallet: Poll Order Status (checks gateway server-side if configured; never credits without confirmation)
+  app.get('/api/wallet/deposit/status/:orderId', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const db = adeptStore.getState();
+    const user = req.authUser!;
+    const order = db.paymentOrders.find(
+      (o) => o.id === req.params.orderId && o.userId === user.id,
+    );
+    if (!order) {
+      res.status(404).json({ error: 'Payment order not found.' });
       return;
     }
 
-    const user = req.authUser!;
-    const nowIso = new Date().toISOString();
-    user.walletBalance += amount;
+    const result = await pollOrderStatus(order, user);
+    res.json(result);
+  });
 
-    const tx = {
-      id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-      userId: user.id,
-      type: 'deposit' as const,
-      amount,
-      direction: 'credit' as const,
-      title: 'Wallet Deposit',
-      referenceId: `DEP-${crypto.randomInt(10000, 99999)}`,
-      status: 'Completed' as const,
-      createdAt: nowIso,
-    };
+  // Wallet: Authoritative Payment Gateway Webhook / Server-to-Server Return Callback
+  app.post('/api/wallet/gateway/webhook', async (req: Request, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const dataObj =
+      body.data && typeof body.data === 'object' ? (body.data as Record<string, unknown>) : undefined;
+    const orderNested =
+      dataObj?.order && typeof dataObj.order === 'object'
+        ? (dataObj.order as Record<string, unknown>)
+        : undefined;
+    const orderId =
+      (typeof body.order_id === 'string' && body.order_id.trim()) ||
+      (typeof body.client_txn_id === 'string' && body.client_txn_id.trim()) ||
+      (typeof body.orderId === 'string' && body.orderId.trim()) ||
+      (typeof dataObj?.order_id === 'string' && dataObj.order_id.trim()) ||
+      (typeof orderNested?.order_id === 'string' && orderNested.order_id.trim()) ||
+      (typeof req.query.order_id === 'string' && req.query.order_id.trim()) ||
+      '';
 
-    const db = adeptStore.getState();
-    db.transactions.unshift(tx);
-    db.notifications.unshift({
-      id: `ntf-${crypto.randomUUID().slice(0, 8)}`,
-      userId: user.id,
-      category: 'Reward',
-      title: 'Deposit Credited',
-      message: `₹${amount} added to your tournament wallet.`,
-      read: false,
-      createdAt: nowIso,
+    if (!orderId) {
+      res.status(400).json({ ok: false, error: 'Missing order_id in payment gateway callback.' });
+      return;
+    }
+
+    const rawBodyString = (req as Request & { rawBodyString?: string }).rawBodyString || JSON.stringify(body);
+    const outcome = await processGatewayCallback({
+      orderId,
+      body,
+      rawBodyString,
+      headers: req.headers,
     });
 
-    adeptStore.persist();
-    res.status(201).json({ transaction: tx, user: sanitizeUser(user) });
+    res.status(outcome.statusCode).json({
+      ok: outcome.ok,
+      message: outcome.message,
+      orderStatus: outcome.order?.status || null,
+      alreadyProcessed: Boolean(outcome.alreadyProcessed),
+    });
   });
+
+  // Wallet: Browser Return Redirect Endpoint from Payment Gateway
+  const handleGatewayReturn = async (req: Request, res: Response) => {
+    const queryObj = req.query as Record<string, unknown>;
+    const bodyObj = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const combined: Record<string, unknown> = { ...queryObj, ...bodyObj };
+    const orderId =
+      (typeof combined.order_id === 'string' && combined.order_id.trim()) ||
+      (typeof combined.client_txn_id === 'string' && combined.client_txn_id.trim()) ||
+      (typeof combined.orderId === 'string' && combined.orderId.trim()) ||
+      '';
+
+    if (orderId) {
+      const rawBodyString = (req as Request & { rawBodyString?: string }).rawBodyString || '';
+      await processGatewayCallback({
+        orderId,
+        body: combined,
+        rawBodyString,
+        headers: req.headers,
+      }).catch(() => undefined);
+    }
+
+    const safeRedirect = orderId
+      ? `/?view=wallet&payment_order=${encodeURIComponent(orderId)}`
+      : '/?view=wallet';
+    res.redirect(302, safeRedirect);
+  };
+
+  app.get('/api/wallet/gateway/return', handleGatewayReturn);
+  app.post('/api/wallet/gateway/return', handleGatewayReturn);
 
   // Wallet: Winning Withdrawal Request (minimum ₹50)
   app.post('/api/wallet/withdraw', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -1159,20 +1167,22 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'You have already redeemed a referral code.' });
       return;
     }
-    if (code === user.referralCode) {
+    if (code === user.username.toUpperCase() || code === user.referralCode.toUpperCase()) {
       res.status(400).json({ error: 'You cannot use your own referral code.' });
       return;
     }
 
     const db = adeptStore.getState();
-    const referrer = db.users.find((u) => u.referralCode === code);
+    const referrer = db.users.find(
+      (u) => u.username.toUpperCase() === code || u.referralCode.toUpperCase() === code,
+    );
     if (!referrer) {
       res.status(404).json({ error: 'Referral code not found.' });
       return;
     }
 
     const nowIso = new Date().toISOString();
-    user.referredBy = referrer.referralCode;
+    user.referredBy = referrer.username;
     user.rewardPoints += 50;
     user.walletBalance += 50;
 
@@ -1337,397 +1347,8 @@ async function startServer(): Promise<void> {
     res.status(201).json({ ticket });
   });
 
-  // =========================================================================
-  // ROLE-BASED STAFF & ADMIN PANEL ROUTES
-  // =========================================================================
-  app.get(
-    '/api/manage/overview',
-    requireAuth,
-    requireRole(['admin', 'staff']),
-    (_req: AuthedRequest, res: Response) => {
-      const db = adeptStore.getState();
-      res.json({
-        tournaments: db.tournaments,
-        tickets: db.tickets,
-        pendingWithdrawals: db.transactions.filter((t) => t.type === 'withdrawal' && t.status === 'Pending'),
-        users: db.users.map(sanitizeUser),
-      });
-    },
-  );
-
-  const isSafeAssetUrl = (value: string): boolean => {
-    if (!value) return true;
-    if (value.startsWith('/') && !value.startsWith('//')) return true;
-    return /^https?:\/\/[^\s"'<>]+$/i.test(value);
-  };
-
-  const isSafeHexColor = (value: string): boolean => /^#[0-9a-fA-F]{6}$/.test(value);
-
-  app.post(
-    '/api/manage/tournaments',
-    requireAuth,
-    requireRole(['admin', 'staff']),
-    (req: AuthedRequest, res: Response) => {
-      const body = req.body as Record<string, unknown>;
-      const name = typeof body.name === 'string' ? body.name.trim() : '';
-      const gameCategory = typeof body.gameCategory === 'string' ? body.gameCategory.trim() : 'BR FULL MAP';
-      const gameMode = typeof body.gameMode === 'string' ? body.gameMode.trim() : gameCategory;
-      const mapName = typeof body.mapName === 'string' ? body.mapName.trim() : 'Bermuda';
-      const matchType =
-        body.matchType === 'Duo' || body.matchType === 'Squad' ? body.matchType : 'Solo';
-      const entryFee = Math.max(0, Math.min(5000, Number(body.entryFee) || 0));
-      const prizePool = Math.max(0, Math.min(100000, Number(body.prizePool) || 500));
-      const perKillReward = Math.max(0, Math.min(5000, Number(body.perKillReward) || 10));
-      const totalSlots = Math.max(2, Math.min(100, Number(body.totalSlots) || 48));
-      const matchDate = typeof body.matchDate === 'string' ? body.matchDate.trim() : '2026-11-30';
-      const matchTime = typeof body.matchTime === 'string' ? body.matchTime.trim() : '20:00 IST';
-      const roomId = typeof body.roomId === 'string' && body.roomId.trim() ? body.roomId.trim() : String(crypto.randomInt(10000000, 99999999));
-      const roomPassword = typeof body.roomPassword === 'string' && body.roomPassword.trim() ? body.roomPassword.trim() : `BG${crypto.randomInt(100, 999)}`;
-      const rawBannerUrl = typeof body.bannerUrl === 'string' ? body.bannerUrl.trim() : '';
-
-      if (name.length < 4 || name.length > 80) {
-        res.status(400).json({ error: 'Tournament name must be 4–80 characters.' });
-        return;
-      }
-      if (!isSafeAssetUrl(rawBannerUrl)) {
-        res.status(400).json({ error: 'Banner URL must start with https://, http://, or /.' });
-        return;
-      }
-
-      const db = adeptStore.getState();
-      const newTrn: StoredTournament = {
-        id: `trn-${crypto.randomUUID().slice(0, 6)}`,
-        code: `BG-${crypto.randomInt(1100, 9999)}`,
-        name,
-        gameCategory,
-        gameMode,
-        mapName,
-        matchType,
-        entryFee,
-        prizePool,
-        perKillReward,
-        totalSlots,
-        joinedCount: 0,
-        matchDate,
-        matchTime,
-        registrationStatus: 'Open',
-        matchStatus: 'Upcoming',
-        bannerUrl: rawBannerUrl || '/src/assets/images/banner_tournament_promo_1795758301675.jpg',
-        rules: [
-          'Free Fire MAX mobile devices only; zero emulator or hack files tolerance.',
-          'Join custom room 10 minutes prior to launch.',
-        ],
-        prizeDistribution: [
-          { rank: '1st Place', reward: `₹${Math.round(prizePool * 0.6)}` },
-          { rank: '2nd Place', reward: `₹${Math.round(prizePool * 0.4)}` },
-        ],
-        roomId,
-        roomPassword,
-        roomRevealed: false,
-        matchInstructions: 'Wait in assigned slot for match staff countdown.',
-        resultStatus: 'Pending',
-        winnerInfo: null,
-        participants: [],
-      };
-
-      db.tournaments.unshift(newTrn);
-      adeptStore.persist();
-      res.status(201).json({ tournament: newTrn });
-    },
-  );
-
-  app.delete(
-    '/api/manage/tournaments/:id',
-    requireAuth,
-    requireRole(['admin', 'staff']),
-    (req: AuthedRequest, res: Response) => {
-      const db = adeptStore.getState();
-      const idx = db.tournaments.findIndex((t) => t.id === req.params.id);
-      if (idx === -1) {
-        res.status(404).json({ error: 'Tournament not found.' });
-        return;
-      }
-      db.tournaments.splice(idx, 1);
-      adeptStore.persist();
-      res.json({ ok: true });
-    },
-  );
-
-  app.patch(
-    '/api/manage/interior',
-    requireAuth,
-    requireRole(['admin']),
-    (req: AuthedRequest, res: Response) => {
-      const body = req.body as Record<string, unknown>;
-      const db = adeptStore.getState();
-      const cfg = db.appConfig;
-
-      if (typeof body.appName === 'string' && body.appName.trim().length >= 2) {
-        cfg.appName = body.appName.trim().slice(0, 48);
-      }
-      if (typeof body.appLogoUrl === 'string') {
-        const url = body.appLogoUrl.trim().slice(0, 400);
-        if (!isSafeAssetUrl(url)) {
-          res.status(400).json({ error: 'Invalid App Logo URL.' });
-          return;
-        }
-        cfg.appLogoUrl = url;
-      }
-      if (typeof body.homeBgColor === 'string' && isSafeHexColor(body.homeBgColor.trim())) {
-        cfg.homeBgColor = body.homeBgColor.trim();
-      }
-      if (typeof body.loginBgColor === 'string' && isSafeHexColor(body.loginBgColor.trim())) {
-        cfg.loginBgColor = body.loginBgColor.trim();
-      }
-      if (typeof body.loginAccentColor === 'string' && isSafeHexColor(body.loginAccentColor.trim())) {
-        cfg.loginAccentColor = body.loginAccentColor.trim();
-      }
-      if (typeof body.loginHeadingLine1 === 'string' && body.loginHeadingLine1.trim().length >= 1) {
-        cfg.loginHeadingLine1 = body.loginHeadingLine1.trim().slice(0, 48);
-      }
-      if (typeof body.loginHeadingLine2 === 'string' && body.loginHeadingLine2.trim().length >= 1) {
-        cfg.loginHeadingLine2 = body.loginHeadingLine2.trim().slice(0, 48);
-      }
-      if (typeof body.loginLogoUrl === 'string') {
-        const url = body.loginLogoUrl.trim().slice(0, 400);
-        if (!isSafeAssetUrl(url)) {
-          res.status(400).json({ error: 'Invalid Login Logo URL.' });
-          return;
-        }
-        cfg.loginLogoUrl = url;
-      }
-
-      if (Array.isArray(body.banners)) {
-        const sanitizedBanners = [];
-        for (const item of body.banners.slice(0, 10)) {
-          if (!item || typeof item !== 'object') continue;
-          const b = item as Record<string, unknown>;
-          const img = typeof b.imageUrl === 'string' ? b.imageUrl.trim().slice(0, 400) : '';
-          if (!img || !isSafeAssetUrl(img)) {
-            res.status(400).json({ error: 'Each banner must have a valid image URL.' });
-            return;
-          }
-          sanitizedBanners.push({
-            id: typeof b.id === 'string' && b.id.trim() ? b.id.trim().slice(0, 32) : `ban-${crypto.randomUUID().slice(0, 6)}`,
-            tag: typeof b.tag === 'string' ? b.tag.trim().slice(0, 60) : 'BATTLES GAME',
-            title: typeof b.title === 'string' ? b.title.trim().slice(0, 80) : 'Tournament Event',
-            subtitle: typeof b.subtitle === 'string' ? b.subtitle.trim().slice(0, 140) : '',
-            imageUrl: img,
-            ctaLabel: typeof b.ctaLabel === 'string' && b.ctaLabel.trim() ? b.ctaLabel.trim().slice(0, 28) : 'More details',
-            actionType: (b.actionType === 'support' || b.actionType === 'tournament' ? b.actionType : 'earn') as 'tournament' | 'support' | 'earn',
-            ...(typeof b.targetTournamentId === 'string' && b.targetTournamentId.trim()
-              ? { targetTournamentId: b.targetTournamentId.trim() }
-              : {}),
-          });
-        }
-        cfg.banners = sanitizedBanners;
-      }
-
-      if (Array.isArray(body.gameTiles)) {
-        const sanitizedTiles = [];
-        for (const item of body.gameTiles.slice(0, 24)) {
-          if (!item || typeof item !== 'object') continue;
-          const g = item as Record<string, unknown>;
-          const img = typeof g.imageUrl === 'string' ? g.imageUrl.trim().slice(0, 400) : '';
-          if (!img || !isSafeAssetUrl(img)) {
-            res.status(400).json({ error: 'Each game tile must have a valid image URL.' });
-            return;
-          }
-          const category = typeof g.category === 'string' ? g.category.trim().slice(0, 32) : '';
-          if (!category) continue;
-          sanitizedTiles.push({
-            category,
-            posterTitle: typeof g.posterTitle === 'string' && g.posterTitle.trim() ? g.posterTitle.trim().slice(0, 60) : category,
-            bottomLabel: typeof g.bottomLabel === 'string' && g.bottomLabel.trim() ? g.bottomLabel.trim().slice(0, 32) : category,
-            imageUrl: img,
-            gradientClass: typeof g.gradientClass === 'string' && g.gradientClass.trim()
-              ? g.gradientClass.trim().slice(0, 100)
-              : 'from-blue-600/75 via-slate-900/55 to-slate-950/90',
-          });
-        }
-        if (sanitizedTiles.length > 0) {
-          cfg.gameTiles = sanitizedTiles;
-        }
-      }
-
-      adeptStore.persist();
-      res.json({ appConfig: cfg });
-    },
-  );
-
-  app.patch(
-    '/api/manage/tournaments/:id',
-    requireAuth,
-    requireRole(['admin', 'staff']),
-    (req: AuthedRequest, res: Response) => {
-      const db = adeptStore.getState();
-      const tournament = db.tournaments.find((t) => t.id === req.params.id);
-      if (!tournament) {
-        res.status(404).json({ error: 'Tournament not found.' });
-        return;
-      }
-
-      const body = req.body as Record<string, unknown>;
-      const nowIso = new Date().toISOString();
-      const wasRevealed = tournament.roomRevealed;
-
-      if (typeof body.roomId === 'string' && body.roomId.trim()) {
-        tournament.roomId = body.roomId.trim();
-      }
-      if (typeof body.roomPassword === 'string' && body.roomPassword.trim()) {
-        tournament.roomPassword = body.roomPassword.trim();
-      }
-      if (typeof body.roomRevealed === 'boolean') {
-        tournament.roomRevealed = body.roomRevealed;
-      }
-      if (
-        body.matchStatus === 'Upcoming' ||
-        body.matchStatus === 'Ongoing' ||
-        body.matchStatus === 'Completed' ||
-        body.matchStatus === 'Cancelled'
-      ) {
-        tournament.matchStatus = body.matchStatus;
-      }
-      if (typeof body.winnerInfo === 'string') {
-        tournament.winnerInfo = body.winnerInfo.trim() || null;
-        if (tournament.winnerInfo) {
-          tournament.resultStatus = 'Published';
-        }
-      }
-
-      // Notify registered participants when room credentials are published
-      if (!wasRevealed && tournament.roomRevealed) {
-        const registeredUserIds = new Set(
-          db.registrations
-            .filter((r) => r.tournamentId === tournament.id && r.status === 'Confirmed')
-            .map((r) => r.userId),
-        );
-        registeredUserIds.forEach((uid) => {
-          db.notifications.unshift({
-            id: `ntf-${crypto.randomUUID().slice(0, 8)}`,
-            userId: uid,
-            category: 'Room Details',
-            title: `Room Published · ${tournament.code}`,
-            message: `Room ID & Password for ${tournament.name} are now unlocked in your Match Room.`,
-            read: false,
-            createdAt: nowIso,
-          });
-        });
-      }
-
-      adeptStore.persist();
-      res.json({ tournament });
-    },
-  );
-
-  app.post(
-    '/api/manage/announcements',
-    requireAuth,
-    requireRole(['admin', 'staff']),
-    (req: AuthedRequest, res: Response) => {
-      const body = req.body as Record<string, unknown>;
-      const title = typeof body.title === 'string' ? body.title.trim() : '';
-      const message = typeof body.message === 'string' ? body.message.trim() : '';
-      const category: 'Running' | 'Rules' | 'Notice' | 'Admin' | 'Update' =
-        body.category === 'Rules' ||
-        body.category === 'Notice' ||
-        body.category === 'Admin' ||
-        body.category === 'Update'
-          ? body.category
-          : 'Admin';
-
-      if (title.length < 3 || message.length < 5) {
-        res.status(400).json({ error: 'Announcement title and message are required.' });
-        return;
-      }
-
-      const db = adeptStore.getState();
-      const item = {
-        id: `ann-${crypto.randomUUID().slice(0, 6)}`,
-        category,
-        title,
-        message,
-        createdAt: new Date().toISOString(),
-      };
-      db.announcements.unshift(item);
-      adeptStore.persist();
-      res.status(201).json({ announcement: item });
-    },
-  );
-
-  app.patch(
-    '/api/manage/tickets/:id',
-    requireAuth,
-    requireRole(['admin', 'staff']),
-    (req: AuthedRequest, res: Response) => {
-      const db = adeptStore.getState();
-      const ticket = db.tickets.find((t) => t.id === req.params.id);
-      if (!ticket) {
-        res.status(404).json({ error: 'Ticket not found.' });
-        return;
-      }
-
-      const body = req.body as Record<string, unknown>;
-      if (body.status === 'Open' || body.status === 'In Review' || body.status === 'Resolved') {
-        ticket.status = body.status;
-      }
-      if (typeof body.reply === 'string') {
-        ticket.reply = body.reply.trim() || null;
-      }
-      ticket.updatedAt = new Date().toISOString();
-      adeptStore.persist();
-      res.json({ ticket });
-    },
-  );
-
-  // Admin-only: Approve or reject pending withdrawal & assign staff role
-  app.patch(
-    '/api/manage/withdrawals/:id',
-    requireAuth,
-    requireRole(['admin']),
-    (req: AuthedRequest, res: Response) => {
-      const db = adeptStore.getState();
-      const tx = db.transactions.find((t) => t.id === req.params.id && t.type === 'withdrawal');
-      if (!tx || tx.status !== 'Pending') {
-        res.status(404).json({ error: 'Pending withdrawal not found.' });
-        return;
-      }
-
-      const body = req.body as Record<string, unknown>;
-      const decision = body.decision === 'approve' ? 'Completed' : 'Rejected';
-      tx.status = decision;
-
-      if (decision === 'Rejected') {
-        const user = db.users.find((u) => u.id === tx.userId);
-        if (user) {
-          user.walletBalance += tx.amount;
-        }
-      }
-
-      adeptStore.persist();
-      res.json({ transaction: tx });
-    },
-  );
-
-  app.patch(
-    '/api/manage/users/:id/role',
-    requireAuth,
-    requireRole(['admin']),
-    (req: AuthedRequest, res: Response) => {
-      const db = adeptStore.getState();
-      const target = db.users.find((u) => u.id === req.params.id);
-      if (!target) {
-        res.status(404).json({ error: 'User not found.' });
-        return;
-      }
-      const body = req.body as Record<string, unknown>;
-      if (body.role === 'user' || body.role === 'staff' || body.role === 'admin') {
-        target.role = body.role;
-      }
-      adeptStore.persist();
-      res.json({ user: sanitizeUser(target) });
-    },
-  );
+  // Mount complete Admin + Staff Auth & 21-Section Management API
+  registerAdminRoutes(app);
 
   // Frontend serving (Vite dev middleware in dev, static dist in prod)
   if (process.env.NODE_ENV !== 'production') {

@@ -74,16 +74,28 @@ export function BannerSlider({ slides, onBannerAction }: BannerSliderProps) {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onBannerAction(current);
-              }}
-              className="min-h-[36px] px-4 py-1.5 rounded-full bg-[#6d3df2] hover:bg-[#5d2ee0] text-white font-semibold text-xs sm:text-sm transition-colors shadow-md"
-            >
-              {current.ctaLabel}
-            </button>
+            {current.redirectUrl && /^https?:\/\//i.test(current.redirectUrl) ? (
+              <a
+                href={current.redirectUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center min-h-[36px] px-4 py-1.5 rounded-full bg-[#6d3df2] hover:bg-[#5d2ee0] text-white font-semibold text-xs sm:text-sm transition-colors shadow-md"
+              >
+                {current.ctaLabel}
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onBannerAction(current);
+                }}
+                className="min-h-[36px] px-4 py-1.5 rounded-full bg-[#6d3df2] hover:bg-[#5d2ee0] text-white font-semibold text-xs sm:text-sm transition-colors shadow-md"
+              >
+                {current.ctaLabel}
+              </button>
+            )}
           </div>
 
           {/* Pagination Dots Bottom Right */}

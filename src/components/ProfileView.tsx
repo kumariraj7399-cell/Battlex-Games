@@ -1,5 +1,5 @@
 import { LogOut, KeyRound, UserCheck, Save } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { UserProfile } from '../types';
 import { AVATAR_OPTIONS, AvatarBadge } from './AvatarBadge';
@@ -19,13 +19,22 @@ export function ProfileView({
 }: ProfileViewProps) {
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [mobile, setMobile] = useState(user?.mobile || '');
-  const [gameName, setGameName] = useState(user?.gameName || 'Free Fire');
+  const [gameName, setGameName] = useState(user?.gameName || 'Free Fire MAX');
   const [gameUid, setGameUid] = useState(user?.gameUid || '');
   const [avatarId, setAvatarId] = useState(user?.avatarId || 'crest-cyan');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    setFullName(user.fullName);
+    setMobile(user.mobile);
+    setGameName(user.gameName || 'Free Fire MAX');
+    setGameUid(user.gameUid);
+    setAvatarId(user.avatarId || 'crest-cyan');
+  }, [user]);
 
   if (!user) {
     return (
@@ -109,8 +118,8 @@ export function ProfileView({
         </button>
       </div>
 
-      {/* Match Stats */}
-      <div className="grid grid-cols-3 gap-3">
+      {/* Live Automatic Match & Coin Stats */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <div className="rounded-2xl bg-white text-slate-900 border-2 border-cyan-400/80 p-4 text-center">
           <p className="text-xs text-slate-500 font-medium">Total Matches</p>
           <p className="font-mono tabular-nums text-2xl font-bold text-slate-900 mt-0.5">
@@ -125,8 +134,26 @@ export function ProfileView({
         </div>
         <div className="rounded-2xl bg-white text-slate-900 border-2 border-cyan-400/80 p-4 text-center">
           <p className="text-xs text-slate-500 font-medium">Total Losses</p>
-          <p className="font-mono tabular-nums text-2xl font-bold text-slate-700 mt-0.5">
+          <p className="font-mono tabular-nums text-2xl font-bold text-rose-600 mt-0.5">
             {user.totalLosses}
+          </p>
+        </div>
+        <div className="rounded-2xl bg-white text-slate-900 border-2 border-cyan-400/80 p-4 text-center">
+          <p className="text-xs text-slate-500 font-medium">Total Kills</p>
+          <p className="font-mono tabular-nums text-2xl font-bold text-slate-900 mt-0.5">
+            {user.totalKills}
+          </p>
+        </div>
+        <div className="rounded-2xl bg-white text-slate-900 border-2 border-cyan-400/80 p-4 text-center">
+          <p className="text-xs text-slate-500 font-medium">Total Earning</p>
+          <p className="font-mono tabular-nums text-2xl font-bold text-blue-700 mt-0.5">
+            ₹{user.totalEarnings.toLocaleString()}
+          </p>
+        </div>
+        <div className="rounded-2xl bg-white text-slate-900 border-2 border-cyan-400/80 p-4 text-center">
+          <p className="text-xs text-slate-500 font-medium">Coin Balance</p>
+          <p className="font-mono tabular-nums text-2xl font-bold text-blue-700 mt-0.5">
+            ₹{user.walletBalance.toLocaleString()}
           </p>
         </div>
       </div>

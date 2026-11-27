@@ -1,8 +1,10 @@
 import { X } from 'lucide-react';
+import type { AppInteriorConfig } from '../types';
 import type { InfoDocType } from './MenuView';
 
 interface InfoModalProps {
   doc: InfoDocType | null;
+  appConfig?: AppInteriorConfig;
   onClose: () => void;
 }
 
@@ -82,22 +84,35 @@ const DOC_CONTENT: Record<InfoDocType, { title: string; sections: Array<{ h: str
   },
 };
 
-export function InfoModal({ doc, onClose }: InfoModalProps) {
+export function InfoModal({ doc, appConfig, onClose }: InfoModalProps) {
   if (!doc) {
     return null;
   }
   const content = DOC_CONTENT[doc];
+  const customBody =
+    doc === 'rules'
+      ? appConfig?.rulesText?.trim()
+      : doc === 'privacy'
+        ? appConfig?.privacyPolicy?.trim()
+        : doc === 'terms'
+          ? appConfig?.termsConditions?.trim()
+          : doc === 'about'
+            ? appConfig?.aboutUs?.trim()
+            : '';
+
+  const resolvedTitle =
+    doc === 'about' && appConfig?.appName ? `About ${appConfig.appName}` : content.title;
 
   return (
     <div
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={content.title}
+      aria-label={resolvedTitle}
     >
       <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-[#081833] border border-white/20 text-slate-100 shadow-2xl overflow-hidden max-h-[88vh] flex flex-col">
         <div className="px-5 py-4 bg-[#081730] border-b border-white/10 flex items-center justify-between">
-          <h2 className="font-display text-lg font-bold text-white">{content.title}</h2>
+          <h2 className="font-display text-lg font-bold text-white">{resolvedTitle}</h2>
           <button
             type="button"
             onClick={onClose}
@@ -108,12 +123,18 @@ export function InfoModal({ doc, onClose }: InfoModalProps) {
           </button>
         </div>
         <div className="p-5 overflow-y-auto space-y-4">
-          {content.sections.map((sec) => (
-            <div key={sec.h}>
-              <h3 className="font-display text-sm font-bold text-[#489cf2]">{sec.h}</h3>
-              <p className="text-xs sm:text-sm text-slate-300 mt-1 leading-relaxed">{sec.p}</p>
+          {customBody ? (
+            <div className="text-xs sm:text-sm text-slate-200 leading-relaxed whitespace-pre-line">
+              {customBody}
             </div>
-          ))}
+          ) : (
+            content.sections.map((sec) => (
+              <div key={sec.h}>
+                <h3 className="font-display text-sm font-bold text-[#489cf2]">{sec.h}</h3>
+                <p className="text-xs sm:text-sm text-slate-300 mt-1 leading-relaxed">{sec.p}</p>
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

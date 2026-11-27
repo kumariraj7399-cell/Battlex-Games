@@ -12,6 +12,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   getDocFromServer,
   getFirestore,
   onSnapshot,
@@ -424,5 +425,52 @@ export async function syncAppInteriorToFirestore(config: AppInteriorConfig): Pro
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchAllFirestoreUsersForAdmin(): Promise<Array<Record<string, unknown>>> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || !fbUser.emailVerified || fbUser.email?.toLowerCase() !== 'kumariraj7399@gmail.com') {
+    return [];
+  }
+
+  try {
+    const snapshot = await getDocs(collection(db, 'users'));
+    const results: Array<Record<string, unknown>> = [];
+    for (const userDoc of snapshot.docs) {
+      const pub = userDoc.data() as Record<string, unknown>;
+      let priv: Record<string, unknown> = {};
+      try {
+        const privSnap = await getDoc(doc(db, 'users', userDoc.id, 'private', 'info'));
+        if (privSnap.exists()) {
+          priv = privSnap.data() as Record<string, unknown>;
+        }
+      } catch {
+        // Ignore missing or restricted private subdoc
+      }
+
+      if (typeof priv.email === 'string' && priv.email.trim()) {
+        results.push({
+          uid: userDoc.id,
+          username: pub.username,
+          fullName: priv.fullName,
+          email: priv.email,
+          mobile: priv.mobile,
+          gameName: pub.gameName,
+          gameUid: pub.gameUid,
+          avatarId: pub.avatarId,
+          walletBalance: priv.walletBalance ?? 250,
+          rewardPoints: priv.rewardPoints ?? 0,
+          totalMatches: pub.totalMatches ?? 0,
+          totalWins: pub.totalWins ?? 0,
+          totalLosses: pub.totalLosses ?? 0,
+          totalKills: pub.totalKills ?? 0,
+          totalEarnings: pub.totalEarnings ?? 0,
+        });
+      }
+    }
+    return results;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'users');
   }
 }

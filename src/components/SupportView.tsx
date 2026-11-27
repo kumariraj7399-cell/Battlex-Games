@@ -9,11 +9,12 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api/client';
-import type { SupportTicket, UserProfile } from '../types';
+import type { AppInteriorConfig, SupportTicket, UserProfile } from '../types';
 
 interface SupportViewProps {
   user: UserProfile | null;
   tickets: SupportTicket[];
+  appConfig?: AppInteriorConfig;
   onTicketCreated: (ticket: SupportTicket) => void;
   onOpenAuth: () => void;
 }
@@ -33,13 +34,14 @@ const FAQS = [
   },
   {
     q: 'Why does the wallet use Demo Points (AP)?',
-    a: 'Adept Play uses virtual Adept Points (AP) for tournament simulation. Any real-currency gateway requires full KYC and regional regulatory compliance.',
+    a: 'Battles Game uses virtual coins for tournament simulation. Any real-currency gateway requires full KYC and regional regulatory compliance.',
   },
 ];
 
 export function SupportView({
   user,
   tickets,
+  appConfig,
   onTicketCreated,
   onOpenAuth,
 }: SupportViewProps) {
@@ -50,6 +52,17 @@ export function SupportView({
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+
+  const supportTiming = appConfig?.supportTiming?.trim() || '10:00 AM – 10:00 PM IST';
+  const supportContact = appConfig?.supportContact?.trim() || 'support@battlesgame.app';
+  const telegramHref =
+    appConfig?.telegramLink && /^https?:\/\//i.test(appConfig.telegramLink)
+      ? appConfig.telegramLink
+      : 'https://t.me/battlesgame_support';
+  const whatsappHref =
+    appConfig?.whatsappLink && /^https?:\/\//i.test(appConfig.whatsappLink)
+      ? appConfig.whatsappLink
+      : 'https://wa.me/910000000000';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,18 +108,18 @@ export function SupportView({
           <div className="text-xs text-cyan-200 space-y-1">
             <p className="inline-flex items-center gap-1.5">
               <Clock className="w-4 h-4 text-cyan-400" />
-              Support Timing: 10:00 AM – 10:00 PM IST
+              Support Timing: {supportTiming}
             </p>
             <p className="flex items-center gap-1.5">
               <Mail className="w-4 h-4 text-cyan-400" />
-              support@battlesgame.example
+              {supportContact}
             </p>
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <a
-            href="https://t.me/battlesgame_support"
+            href={telegramHref}
             target="_blank"
             rel="noopener noreferrer"
             className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0b1b3a] hover:bg-[#102652] border border-cyan-400/40 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
@@ -115,7 +128,7 @@ export function SupportView({
             <span>Telegram Support Desk</span>
           </a>
           <a
-            href="https://wa.me/910000000000"
+            href={whatsappHref}
             target="_blank"
             rel="noopener noreferrer"
             className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0b1b3a] hover:bg-[#102652] border border-emerald-400/40 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"

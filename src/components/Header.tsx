@@ -28,7 +28,7 @@ export function Header({
 }: HeaderProps) {
   const isRootTab = activeView === 'home' || activeView === 'earn' || activeView === 'leaderboard';
   const brandTitle = appName?.trim() || 'Battles Game';
-  const isPrivileged = user && (user.role === 'admin' || user.role === 'staff');
+  const isPrivileged = user && (user.role === 'super_admin' || user.role === 'admin' || user.role === 'staff');
 
   const resolvedTitle =
     subTitle ||
@@ -37,7 +37,7 @@ export function Header({
       : activeView === 'matches'
         ? 'My Matches'
         : activeView === 'wallet'
-          ? 'My Wallet'
+          ? 'Wallet'
           : activeView === 'profile'
             ? 'My Profile'
             : activeView === 'notifications'
