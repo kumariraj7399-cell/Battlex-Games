@@ -327,15 +327,16 @@ try {
         json_response(['error' => 'API endpoint not found.'], 404);
     }
 
-    // Serve compiled React SPA (dist/index.html) when hosted together on PHP server
-    $spaIndex = __DIR__ . '/dist/index.html';
-    if (is_file($spaIndex)) {
-        header('Content-Type: text/html; charset=utf-8');
-        readfile($spaIndex);
-        exit;
+    // Render native PHP Frontend Views (Admin Panel or Player App)
+    define('BATTLES_PHP_APP', true);
+    header('Content-Type: text/html; charset=utf-8');
+    $isAdminView = (isset($_GET['admin']) && $_GET['admin'] === '1') || str_starts_with($path, '/admin');
+    if ($isAdminView) {
+        require __DIR__ . '/views/admin_panel.php';
+    } else {
+        require __DIR__ . '/views/player_app.php';
     }
-
-    json_response(['ok' => true, 'service' => 'Battles Game PHP/MySQL API', 'status' => 'running']);
+    exit;
 } catch (Throwable $e) {
     json_response(['error' => 'Server error: ' . $e->getMessage()], 500);
 }
