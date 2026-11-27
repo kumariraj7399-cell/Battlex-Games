@@ -32,6 +32,7 @@ import type {
 
 // Auth token is kept strictly in memory (never localStorage or sessionStorage)
 let memoryToken: string | null = null;
+const API_BASE = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
 export function setAuthToken(token: string | null): void {
   memoryToken = token;
@@ -53,9 +54,10 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${memoryToken}`);
   }
 
-  const response = await fetch(url, {
+  const targetUrl = API_BASE && url.startsWith('/') ? `${API_BASE}${url}` : url;
+  const response = await fetch(targetUrl, {
     ...options,
-    credentials: 'same-origin',
+    credentials: API_BASE ? 'include' : 'same-origin',
     headers,
   });
 
@@ -667,7 +669,8 @@ export const api = {
   downloadBackup: async (format: 'json' | 'sql'): Promise<void> => {
     const headers = new Headers();
     if (memoryToken) headers.set('Authorization', `Bearer ${memoryToken}`);
-    const res = await fetch(`/api/manage/backup/${format}`, { headers, credentials: 'same-origin' });
+    const backupUrl = `${API_BASE}/api/manage/backup/${format}`;
+    const res = await fetch(backupUrl, { headers, credentials: API_BASE ? 'include' : 'same-origin' });
     if (!res.ok) {
       throw new Error('Failed to generate backup file.');
     }
