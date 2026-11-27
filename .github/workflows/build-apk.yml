@@ -21,10 +21,15 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
+      - name: Setup Android SDK & Accept Licenses
         uses: android-actions/setup-android@v3
         with:
           accept-android-sdk-licenses: true
+
+      - name: Force Accept All SDK Licenses
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
 
       - name: Build Web & Android APK
         run: |
